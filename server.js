@@ -1320,6 +1320,37 @@ function releaseAssignedInventoryItems(data, ids) {
   return { released, skipped };
 }
 
+function isUnusedReportPage(url, html) {
+  if (/^https:\/\/vinfax\.co\/reports\/index\/[a-z0-9]+$/i.test(url)) {
+    return /\bdata\s*:\s*\{\s*apply\s*:\s*['"]0['"]/.test(html);
+  }
+  if (/^https:\/\/carfax\.codes\/[a-z0-9]+$/i.test(url)) {
+    return /^\s*codeStatus:\s*"ACTIVE",/m.test(html)
+      && /^\s*vin:\s*"",/m.test(html)
+      && /^\s*vehicle:\s*null,/m.test(html);
+  }
+  return false;
+}
+
+function reclaimReplacedOrder(data, orderId, expectedUrl) {
+  const order = data.orders[orderId];
+  if (!order || order.status !== 'fulfilled' || order.resultType !== 'single' || order.resultUrl !== expectedUrl) return false;
+  const items = data.inventory.filter(item => item.url === expectedUrl);
+  if (items.length !== 1 || items[0].status !== 'assigned' || items[0].assignedBundle !== 'single-sale') return false;
+  if (Object.values(data.orders).some(other => other.id !== orderId && other.resultUrl === expectedUrl)) return false;
+  if (Object.values(data.bundles).some(bundle => bundle.reports.some(report => report.url === expectedUrl))) return false;
+  const now = new Date().toISOString();
+  order.reclaimedDelivery = { url: expectedUrl, inventoryId: items[0].id, reclaimedAt: now, reason: 'Admin confirmed replacement delivered separately' };
+  // Keep fulfilled terminal so replayed payment events cannot allocate another link.
+  order.resultUrl = '';
+  order.resultType = 'manual-replacement';
+  order.error = 'A replacement report was delivered separately by support.';
+  items[0].status = 'available';
+  items[0].assignedAt = '';
+  items[0].assignedBundle = '';
+  return true;
+}
+
 function removeInventoryItems(data, ids) {
   const requested = new Set(ids.map((id) => String(id || '').trim()).filter(Boolean));
   if (!requested.size) return { removed: 0, skipped: 0 };
@@ -2914,18 +2945,19 @@ function checkoutPendingHtml(plan, detail = '') {
 }
 
 function orderHtml(order) {
+  const replaced = order.resultType === 'manual-replacement' && Boolean(order.reclaimedDelivery);
   const manual = order.status === 'manual' || order.resultType === 'manual-replacement';
   const fulfilled = order.status === 'fulfilled' && !manual;
   const failed = order.status === 'failed';
   const title = fulfilled ? 'Your report is ready' : manual ? 'Payment received' : failed ? 'Order needs help' : 'Payment is being confirmed';
-  const message = fulfilled
+  const message = replaced ? 'Support has delivered a replacement report separately. Please use the replacement link sent to you.' : fulfilled
     ? (order.resultType === 'single' ? 'Open your report link below.' : 'Open your customer portal link below. Your reports are saved there.')
     : manual
       ? 'Your payment was received. We are preparing your report access and will contact you shortly.'
       : failed
         ? (order.error || 'Please contact support to finish this order.')
         : 'If you already paid, refresh this page in a few seconds.';
-  const action = fulfilled
+  const action = replaced ? '<p>You do not need to pay again. Contact support if you need your replacement link.</p>' : fulfilled
     ? `<a class="button" href="${htmlAttr(order.resultUrl)}" referrerpolicy="no-referrer">Open ${order.resultType === 'single' ? 'Report' : 'Portal'}</a><p><label for="reportLink">Your report link</label><input id="reportLink" readonly value="${htmlAttr(order.resultUrl)}" /></p><button class="button" id="copyReport" type="button">Copy report link</button><p>If this link does not open in Facebook, paste it into Safari or Chrome. You do not need to pay again.</p>`
     : `<a class="button" href="/order/${htmlAttr(order.id)}">Check payment status</a><p>Please do not pay again while this order is being checked.</p>`;
   return `<!doctype html>
@@ -3434,6 +3466,32 @@ async function handleApi(req, res, pathname) {
     const result = releaseAssignedInventoryItems(data, ids);
     writeData(data);
     return sendJson(res, 200, { ...result, inventory: inventorySummary(data) });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/admin/reclaim-replaced-order') {
+    const requestUrl = new URL(req.url, `http://${req.headers.host}`);
+    if (!isAdmin(req, requestUrl)) return sendJson(res, 401, { error: 'Admin password required.' });
+    const body = await readBody(req);
+    if (req.headers['x-admin-intent'] !== 'reclaim-replaced-order' || body.confirm !== 'replacement-delivered') {
+      return sendJson(res, 400, { error: 'Confirm that replacement was already delivered.' });
+    }
+    const orderId = String(body.orderId || '');
+    const expectedUrl = String(body.expectedUrl || '');
+    const snapshot = readData();
+    const order = snapshot.orders[orderId];
+    if (!order || order.status !== 'fulfilled' || order.resultType !== 'single' || order.resultUrl !== expectedUrl) {
+      return sendJson(res, 409, { error: 'Order delivery changed or already reclaimed.' });
+    }
+    if (!/^https:\/\/(?:vinfax\.co\/reports\/index|carfax\.codes)\/[a-z0-9]+$/i.test(expectedUrl)) {
+      return sendJson(res, 400, { error: 'Unsupported report provider.' });
+    }
+    const html = await fetchText(expectedUrl);
+    if (!isUnusedReportPage(expectedUrl, html)) return sendJson(res, 409, { error: 'Report is used or its state could not be verified.' });
+    // Re-read after the network check; never overwrite intervening sales.
+    const latest = readData();
+    if (!reclaimReplacedOrder(latest, orderId, expectedUrl)) return sendJson(res, 409, { error: 'Inventory ownership changed or is shared.' });
+    writeData(latest);
+    return sendJson(res, 200, { released: 1, orderId, inventory: inventorySummary(latest) });
   }
 
   if (req.method === 'POST' && pathname === '/api/inventory/remove-items') {
