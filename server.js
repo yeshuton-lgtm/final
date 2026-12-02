@@ -28,6 +28,7 @@ const STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET || '';
 const orderFulfillmentLocks = new Map();
 
 const PLAN_DEFINITIONS = {
+  unlimited: { label: 'Monthly Unlimited - One Month', quantity: 1, amount: 13000, mode: 'payment' },
   single: { label: 'Single Report', quantity: 1, amount: 500, mode: 'payment' },
   bundle: { label: '11 Report Bundle', quantity: 11, amount: 5000, mode: 'payment' },
   value: { label: '33 Report Bundle', quantity: 33, amount: 8000, mode: 'payment' },
@@ -1351,7 +1352,7 @@ function fulfillOrderFromPaidSession(req, data, order, session) {
   order.paidAt = order.paidAt || new Date().toISOString();
   const origin = publicOrigin(req);
 
-  if (order.plan === 'single') {
+  if (order.plan === 'single' || order.plan === 'unlimited') {
     const url = assignSingleInventoryLink(data);
     if (!url) {
       order.status = 'manual';
@@ -1988,6 +1989,7 @@ function pageHtml(token) {
 }
 
 function landingHtml() {
+  const unlimitedCard = `<article class="price-card"><h3><strong>Monthly Unlimited</strong></h3><div class="price">$130 <small>/ one month</small></div><p><strong>Unlimited official CARFAX checks for one month.</strong></p><ul><li>Monthly unlimited account access</li><li>One-time payment of $130</li><li>No automatic renewal</li></ul><a class="button" href="/checkout/unlimited">Get Monthly Unlimited</a></article>`;
   const singleCheckout = '/checkout/single';
   const bundleCheckout = '/checkout/bundle';
   const valueCheckout = '/checkout/value';
@@ -2170,7 +2172,7 @@ function landingHtml() {
     .section-head { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin-bottom: 22px; }
     h2 { margin: 0; font-size: 32px; line-height: 1.12; letter-spacing: 0; }
     .section-head p { margin: 0; color: var(--muted); max-width: 560px; line-height: 1.5; }
-    .pricing { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .pricing { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
     .price-card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 20px; display: flex; flex-direction: column; min-height: 300px; box-shadow: 0 10px 28px rgba(16,24,40,.05); }
     .price-card:hover { border-color: #b8c7dd; box-shadow: 0 18px 46px rgba(16,24,40,.09); }
     .price-card.featured { border-color: #b9903c; box-shadow: 0 14px 40px rgba(192,138,40,.14); }
@@ -2196,7 +2198,7 @@ function landingHtml() {
     .membership-stat { text-align: center; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 20px; }
     .membership-stat b { display: block; font-size: 30px; line-height: 1; }
     .membership-stat span { color: var(--muted); font-size: 13px; }
-    .membership-plans { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; align-items: stretch; }
+    .membership-plans { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
     .bands { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
     .band { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px; min-height: 150px; }
     .band b { display: block; margin-bottom: 8px; }
@@ -2320,6 +2322,7 @@ function landingHtml() {
       <div class="hero-main">
         <p class="eyebrow">Check before you buy</p>
         <h1>Carfax Report <span>$5 Each</span></h1>
+        <p style="margin:14px 0 0;font-size:15px;line-height:1.5"><a href="#pricing">Monthly unlimited CARFAX account available.</a></p>
         <p class="lead">Check vehicle history before buying a used car. One report costs $5, with bundles available when you are comparing more than one vehicle. Independent report access service, not affiliated with CARFAX.</p>
         <div class="customer-proof"><span class="avatar-stack"><img src="/assets/review-junior.jpg" alt="Customer" /><img src="/assets/review-christian.jpg" alt="Customer" /><img src="/assets/review-alejandro.jpg" alt="Customer" /></span><strong>Buyer feedback</strong><span>from real report customers below</span></div>
         <div class="trust-row"><span>Fast report access</span><span>Saved report history</span><span>Secure Stripe checkout</span></div>
@@ -2517,6 +2520,7 @@ function landingHtml() {
           <ul><li>33 report credits</li><li>Customer account portal</li><li>Reopen previous reports</li></ul>
           <a class="button secondary" href="${valueCheckout}">Buy 33 Pack</a>
         </article>
+        ${unlimitedCard}
       </div>
     </section>
 
@@ -2528,7 +2532,7 @@ function landingHtml() {
       </div>
       <div class="section-head">
         <h2>Choose Your Monthly Plan</h2>
-        <p>All monthly plans include instant portal access, saved report history, and fixed monthly report credits. Cancel anytime.</p>
+        <p>Choose a recurring report-credit plan, or Monthly Unlimited for one month with a one-time $130 payment and no automatic renewal.</p>
       </div>
       <div class="membership-plans">
         <article class="price-card">
@@ -2554,6 +2558,7 @@ function landingHtml() {
           <ul><li>50 reports first month</li><li>Dashboard portal</li><li>Priority support</li><li>Cancel anytime</li></ul>
           <a class="button secondary" href="${premiumCheckout}">Get Started</a>
         </article>
+        ${unlimitedCard}
       </div>
     </section>
 
@@ -3753,7 +3758,7 @@ const server = http.createServer(async (req, res) => {
       return sendHtml(res, seoPageHtml(pathname));
     }
 
-    const checkoutMatch = pathname.match(/^\/checkout\/(single|bundle|value|monthly|starter|pro|premium|custom)$/);
+    const checkoutMatch = pathname.match(/^\/checkout\/(single|bundle|value|monthly|starter|pro|premium|custom|unlimited)$/);
     if (req.method === 'GET' && checkoutMatch) {
       const plan = checkoutMatch[1];
       if (STRIPE_SECRET_KEY && stripePriceForPlan(plan)) {
