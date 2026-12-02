@@ -2322,7 +2322,7 @@ function landingHtml() {
       <div class="hero-main">
         <p class="eyebrow">Check before you buy</p>
         <h1>Carfax Report <span>$5 Each</span></h1>
-        <p style="margin:14px 0 0;font-size:15px;font-weight:700;line-height:1.5"><a href="#pricing">Monthly unlimited CARFAX account available.</a></p>
+        <p style="margin:14px 0 0;font-size:22px;font-weight:700;line-height:1.4;overflow-wrap:break-word"><a href="#pricing">Monthly unlimited CARFAX account available.</a></p>
         <p class="lead">Check vehicle history before buying a used car. One report costs $5, with bundles available when you are comparing more than one vehicle. Independent report access service, not affiliated with CARFAX.</p>
         <div class="customer-proof"><span class="avatar-stack"><img src="/assets/review-junior.jpg" alt="Customer" /><img src="/assets/review-christian.jpg" alt="Customer" /><img src="/assets/review-alejandro.jpg" alt="Customer" /></span><strong>Buyer feedback</strong><span>from real report customers below</span></div>
         <div class="trust-row"><span>Fast report access</span><span>Saved report history</span><span>Secure Stripe checkout</span></div>
